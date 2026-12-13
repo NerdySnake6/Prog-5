@@ -3,12 +3,12 @@
 Автор: Игорь Калинин.
 
 Это простой PyPI-пакет на основе `mypackage` из
-[ЛР-1](https://github.com/NerdySnake6/Prog-5/tree/main/%D0%9B%D1%80-1/rootserver/mypackage):
+[ЛР-1](https://github.com/NerdySnake6/Prog-5/tree/main/%D0%BB%D1%80-1/rootserver/mypackage):
 сохранил пакет из `__init__.py` и `helpers.py`, а учебную функцию `hello()`
 заменил запросом погоды. Пакет получает текущую погоду по названию города через
 [OpenWeather Current Weather API](https://openweathermap.org/current).
 
-Исходный код: [GitHub](https://github.com/NerdySnake6/Prog-5/tree/main/%D0%BB%D1%80_2).
+Исходный код: [GitHub](https://github.com/NerdySnake6/Prog-5/tree/main/%D0%BB%D1%80-2).
 
 ## Установка
 

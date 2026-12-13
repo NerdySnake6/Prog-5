@@ -22,7 +22,7 @@ classifiers = [
 ]
 
 [project.urls]
-Source = "https://github.com/NerdySnake6/Prog-5/tree/main/%D0%BB%D1%80_2"
+Source = "https://github.com/NerdySnake6/Prog-5/tree/main/%D0%BB%D1%80-2"
 
 [tool.setuptools.packages.find]
 where = ["src"]

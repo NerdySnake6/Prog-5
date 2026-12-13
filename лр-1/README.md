@@ -8,7 +8,7 @@
 
 ## Подготовка
 
-Все команды выполняются из папки `Лр-1`. Сначала установить зависимость:
+Все команды выполняются из папки `лр-1`. Сначала установить зависимость:
 
 ```bash
 python3 -m venv .venv
@@ -16,7 +16,7 @@ source .venv/bin/activate
 python3 -m pip install -r requirements.txt
 ```
 
-В каждом новом терминале для работы с лабораторной нужно перейти в `Лр-1`
+В каждом новом терминале для работы с лабораторной нужно перейти в `лр-1`
 и выполнить `source .venv/bin/activate`.
 
 ## 1. Создание удалённого модуля
@@ -104,20 +104,20 @@ http://localhost:8765/myremotemodule.py
 
 ## 5. Проверка другого хостинга — GitHub Pages
 
-Разместил файлы на [GitHub Pages](https://nerdysnake6.github.io/Prog-5/Лр-1/rootserver/).
+Разместил файлы на [GitHub Pages](https://nerdysnake6.github.io/Prog-5/лр-1/rootserver/).
 Это публичный адрес, для него локальный сервер не нужен.
 
 Открыть новый `python3 -i activation_script.py` и выполнить:
 
 ```python
-sys.path.append("https://nerdysnake6.github.io/Prog-5/Лр-1/rootserver")
+sys.path.append("https://nerdysnake6.github.io/Prog-5/лр-1/rootserver")
 import myremotemodule
 myremotemodule.myfoo()
 print(myremotemodule.__file__)
 ```
 
 Функция снова выводит имя автора. В `__file__` теперь находится адрес
-`https://nerdysnake6.github.io/Prog-5/Лр-1/rootserver/myremotemodule.py`.
+`https://nerdysnake6.github.io/Prog-5/лр-1/rootserver/myremotemodule.py`.
 Это подтверждает загрузку с внешнего хостинга.
 
 Новый процесс Python нужен, чтобы повторный импорт не использовал модуль,
