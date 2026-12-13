@@ -1,0 +1,20 @@
+name: prog5-lab3
+services:
+  recommendations:
+    build:
+      context: .
+      dockerfile: recommendations/Dockerfile
+    image: prog5-lab3-recommendations
+
+  marketplace:
+    build:
+      context: .
+      dockerfile: marketplace/Dockerfile
+    image: prog5-lab3-marketplace
+    environment:
+      RECOMMENDATIONS_HOST: recommendations
+      MARKETPLACE_URL: http://127.0.0.1:8000
+    ports:
+      - "127.0.0.1:8001:8000"
+    depends_on:
+      - recommendations
