@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Celery под нагрузкой — инженерный стенд</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #142723;
+      --panel: #10211e;
+      --raised: #203931;
+      --ink: #f8fbf2;
+      --muted: #c2d3c9;
+      --line: #546e63;
+      --accent: #bff272;
+      --warn: #ffd2aa;
+      --mono: ui-monospace, Menlo, Consolas, monospace;
+      font-family: Arial, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); line-height: 1.48; }
+    main { width: min(1200px, calc(100% - 48px)); margin: auto; padding: 48px 0; }
+    h1, h2, p { margin: 0; }
+    h1 { font-size: clamp(2.5rem, 6vw, 4.65rem); line-height: 1.02; letter-spacing: -.04em; }
+    h2 { font-size: 1.32rem; line-height: 1.2; }
+    code, output { font-family: var(--mono); overflow-wrap: anywhere; }
+    .lede { max-width: 720px; margin-top: 16px; color: var(--muted); font-size: 1.125rem; }
+    .muted, .legend, summary { color: var(--muted); }
+
+    button, select {
+      min-height: 44px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 8px 14px;
+      background: var(--panel);
+      color: var(--ink);
+      font: inherit;
+    }
+
+    button { cursor: pointer; }
+    button:not(:disabled):hover { border-color: var(--ink); }
+    button:disabled { opacity: .58; cursor: default; }
+    button.primary { color: var(--panel); background: var(--accent); border-color: var(--accent); font-weight: 700; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: end;
+      gap: 12px 24px;
+      margin-top: 28px;
+      padding-block: 16px;
+      border-block: 1px solid var(--line);
+    }
+
+    .field { display: grid; gap: 4px; }
+    .field label { color: var(--muted); font-size: .9rem; }
+    .controls p { margin: 0 0 8px auto; }
+    .dashboard { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 28px; margin-top: 28px; align-items: start; }
+    .timeline, .comparison { background: var(--panel); padding: 24px; min-width: 0; }
+    .timeline-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+    .timeline-head .clock { color: var(--accent); font: 1.1rem var(--mono); }
+    .playback { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+    .time-control { display: grid; gap: 4px; margin: 16px 0 10px; }
+    input[type="range"] { width: 100%; margin: 0; min-height: 28px; accent-color: var(--accent); }
+    .legend { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: .875rem; margin-bottom: 12px; }
+    .legend span { display: inline-flex; gap: 6px; align-items: center; }
+    .swatch { display: inline-block; width: 13px; height: 8px; }
+    .waiting { background: #61796e; }
+    .running { background: var(--accent); }
+    .planned { border: 1px dashed #7b9487; }
+    .jobs { display: grid; gap: 4px; }
+
+    .job-row {
+      display: grid;
+      grid-template-columns: 63px minmax(48px, 1fr) 92px;
+      width: 100%;
+      gap: 10px;
+      align-items: center;
+      text-align: left;
+      padding: 6px 10px;
+      border-color: transparent;
+      background: transparent;
+    }
+
+    .job-row[aria-pressed="true"] { border-color: var(--line); background: var(--raised); }
+    .job-id { font: .9rem var(--mono); }
+    .job-state { text-align: right; color: var(--muted); font-size: .81rem; }
+    .job-row[data-phase="running"] .job-state { color: var(--accent); }
+    .track { height: 20px; position: relative; border-inline: 1px solid var(--line); }
+    .bar, .cursor { position: absolute; pointer-events: none; }
+    .bar { top: 5px; height: 10px; }
+    .cursor { top: 0; bottom: 0; width: 1px; background: var(--ink); }
+    .axis { display: flex; justify-content: space-between; padding: 3px 112px 0 84px; font: .75rem var(--mono); color: var(--muted); }
+
+    .comparison > p { margin-top: 8px; }
+    table { border-collapse: collapse; width: 100%; font-size: .95rem; margin-top: 12px; }
+    th, td { padding: 12px 6px; border-bottom: 1px solid var(--line); text-align: left; }
+    th:first-child { padding-left: 0; }
+    tbody th { font-weight: normal; color: var(--muted); width: 54%; }
+    td { font-family: var(--mono); white-space: nowrap; }
+    td:last-child { color: var(--accent); }
+
+    .request { margin-top: 24px; padding: 0 0 4px 16px; border-left: 2px solid var(--accent); }
+    .request h2 { margin-bottom: 6px; }
+    .request p { margin-top: 8px; }
+    .request .timeout { color: var(--warn); }
+    .diagnosis { color: var(--muted); }
+    .counts { margin-top: 12px; color: var(--muted); font-size: .875rem; }
+
+    details { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 14px; }
+    summary { cursor: pointer; width: fit-content; }
+    details ul { max-width: 840px; padding-left: 1.25rem; }
+    details li + li { margin-top: 6px; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+
+    @media (max-width: 910px) {
+      .dashboard { grid-template-columns: 1fr; }
+      .controls p { margin-left: 0; }
+    }
+
+    @media (max-width: 480px) {
+      main { width: calc(100% - 24px); padding: 28px 0; }
+      .timeline, .comparison { padding: 14px; }
+      .job-row { grid-template-columns: 54px minmax(35px, 1fr) 77px; gap: 6px; padding-inline: 4px; }
+      .axis { padding-inline: 64px 87px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Агент CI под нагрузкой</h1>
+      <p class="lede">Шесть запросов приходят за две секунды. Сравните, сколько клиентов дождутся синхронного HTTP-ответа и что изменится, если выдавать <code>task_id</code> сразу.</p>
+    </header>
+
+    <div class="controls">
+      <div class="field">
+        <label for="slots">Слоты исполнения в обоих вариантах</label>
+        <select id="slots">
+          <option value="1">1 слот</option>
+          <option value="2">2 слота</option>
+          <option value="3">3 слота</option>
+          <option value="4">4 слота</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="timeout">Тайм-аут HTTP-клиента</label>
+        <select id="timeout">
+          <option value="4">4 секунды</option>
+          <option value="8" selected>8 секунд</option>
+          <option value="15">15 секунд</option>
+        </select>
+      </div>
+      <p class="muted" id="capacity"></p>
+    </div>
+
+    <div class="dashboard">
+      <section class="timeline" aria-labelledby="timeline-title">
+        <div class="timeline-head">
+          <h2 id="timeline-title">График обработки</h2>
+          <span class="clock" id="clock"></span>
+        </div>
+        <div class="playback">
+          <button class="primary" id="play" type="button">Запустить</button>
+          <button id="step" type="button">Следующее событие</button>
+          <button id="reset" type="button">В начало</button>
+        </div>
+        <div class="time-control">
+          <label for="time">Время прогона по общей шкале</label>
+          <input id="time" type="range" min="0" max="33" value="0" step="1">
+        </div>
+        <div class="legend">
+          <span><i class="swatch waiting" aria-hidden="true"></i> Ожидание слота</span>
+          <span><i class="swatch running" aria-hidden="true"></i> Работа агента</span>
+          <span><i class="swatch planned" aria-hidden="true"></i> Будущий интервал</span>
+        </div>
+        <div class="jobs" id="jobs"></div>
+        <div class="axis" aria-hidden="true"><span>0 с</span><span id="axis-mid"></span><span id="axis-end"></span></div>
+        <p class="counts" id="counts"></p>
+      </section>
+
+      <section class="comparison" aria-labelledby="compare-title">
+        <h2 id="compare-title">Что получает клиент</h2>
+        <p class="muted">Итог всего прогона при одинаковой мощности</p>
+        <table>
+          <caption class="sr-only">Синхронный HTTP и фоновая задача Celery</caption>
+          <thead>
+            <tr><th scope="col">Метрика</th><th scope="col">HTTP</th><th scope="col">Celery</th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">Тайм-ауты первого ответа</th><td id="sync-timeouts"></td><td>0 / 6</td></tr>
+            <tr><th scope="row">Суммарное ожидание первого ответа</th><td id="sync-wait"></td><td>≈ 0 с</td></tr>
+            <tr><th scope="row">Последний разбор готов</th><td id="sync-finish"></td><td id="queue-finish"></td></tr>
+          </tbody>
+        </table>
+
+        <div class="request">
+          <h2 id="request-title"></h2>
+          <p id="sync-status"></p>
+          <p id="queue-status"></p>
+          <p class="diagnosis" id="diagnosis"></p>
+        </div>
+        <div class="sr-only" id="announcement" role="status"></div>
+      </section>
+    </div>
+
+    <details>
+      <summary>Допущения симуляции</summary>
+      <ul>
+        <li>Запросы поступают парами в моменты 0, 1 и 2 с. Длительности шести разборов заранее заданы: 6, 4, 8, 3, 7 и 5 с.</li>
+        <li>Модель одновременно обслуживает до трёх разборов. Слоты и длительности одинаковы для двух вариантов, поэтому график работы агента общий.</li>
+        <li>Синхронный клиент ждёт диагноз до тайм-аута. В сценарии сервер продолжает обработку после истечения тайм-аута клиента. Вариант с Celery сразу подтверждает постановку задачи, а диагноз становится доступен для отдельного чтения по ID.</li>
+        <li>Задержки сети, постановки задачи и опроса результата опущены. Цифры демонстрируют свойства архитектуры, они получены расчётом, а не нагрузочным тестом.</li>
+      </ul>
+    </details>
+    <noscript>Для прогона симуляции включите JavaScript в браузере.</noscript>
+  </main>
+
+  <template id="job-template">
+    <button class="job-row" type="button" aria-pressed="false">
+      <span class="job-id"></span>
+      <span class="track" aria-hidden="true">
+        <span class="bar planned"></span>
+        <span class="bar waiting"></span>
+        <span class="bar running"></span>
+        <span class="cursor"></span>
+      </span>
+      <span class="job-state"></span>
+    </button>
+  </template>
+
+  <script>
+    "use strict";
+
+    const workload = [
+      { id: 1842, arrival: 0, duration: 6, diagnosis: "Контейнер сборки остановлен с OOMKilled." },
+      { id: 1843, arrival: 0, duration: 4, diagnosis: "Тест test_total завершился с AssertionError." },
+      { id: 1844, arrival: 1, duration: 8, diagnosis: "Установка зависимостей завершилась сетевым тайм-аутом." },
+      { id: 1845, arrival: 1, duration: 3, diagnosis: "Линтер вернул ненулевой код." },
+      { id: 1846, arrival: 2, duration: 7, diagnosis: "Сборка не нашла обязательный файл конфигурации." },
+      { id: 1847, arrival: 2, duration: 5, diagnosis: "Проверка типов обнаружила несовместимый аргумент." }
+    ];
+    const modelLimit = 3;
+    const elements = Object.fromEntries([...document.querySelectorAll("[id]")].map((node) => [node.id, node]));
+    const jobRows = new Map();
+    let schedule = [];
+    let phaseTime = 0;
+    let selectedId = workload[1].id;
+    let finishTime = 0;
+    let timer = null;
+
+    function buildSchedule(capacity) {
+      const slots = Array(capacity).fill(0);
+      return workload.map((job) => {
+        const earliest = Math.min(...slots);
+        const slot = slots.indexOf(earliest);
+        const start = Math.max(job.arrival, earliest);
+        const end = start + job.duration;
+        slots[slot] = end;
+        return { ...job, start, end };
+      });
+    }
+
+    const axisEnd = buildSchedule(1).at(-1).end;
+
+    function getPhase(job) {
+      if (phaseTime < job.arrival) return ["Не поступил", "future"];
+      if (phaseTime < job.start) return ["Ожидает", "waiting"];
+      if (phaseTime < job.end) return ["В работе", "running"];
+      return ["Готово", "done"];
+    }
+
+    function updateTotals() {
+      const timeout = Number(elements.timeout.value);
+      const timeoutCount = schedule.filter((job) => job.end - job.arrival > timeout).length;
+      const wait = schedule.reduce((sum, job) => sum + Math.min(timeout, job.end - job.arrival), 0);
+      elements["sync-timeouts"].textContent = timeoutCount + " / " + schedule.length;
+      elements["sync-wait"].textContent = wait + " с";
+      elements["sync-finish"].textContent = finishTime + " с";
+      elements["queue-finish"].textContent = finishTime + " с";
+    }
+
+    function updateRequest() {
+      const job = schedule.find((item) => item.id === selectedId);
+      const timeoutAt = job.arrival + Number(elements.timeout.value);
+      const completed = phaseTime >= job.end;
+      const timedOut = job.end > timeoutAt && phaseTime >= timeoutAt;
+
+      const syncStatus = elements["sync-status"];
+      const queueStatus = elements["queue-status"];
+      syncStatus.classList.toggle("timeout", timedOut);
+      if (phaseTime < job.arrival) {
+        syncStatus.textContent = "HTTP: запрос ещё не поступил.";
+        queueStatus.textContent = "Celery: запрос ещё не поступил.";
+      } else {
+        const syncResult = timedOut ? "тайм-аут в " + timeoutAt + " с."
+          : completed ? "диагноз получен в " + job.end + " с." : "соединение открыто, клиент ждёт диагноз.";
+        const queueResult = "выдан task-" + job.id + " в " + job.arrival + " с. "
+          + (completed ? "Диагноз доступен с " + job.end + " с." : "Диагноз ещё готовится.");
+        syncStatus.textContent = "HTTP: " + syncResult;
+        queueStatus.textContent = "Celery: " + queueResult;
+      }
+      elements["request-title"].textContent = "Запрос #" + job.id;
+      elements.diagnosis.textContent = completed ? job.diagnosis : "";
+    }
+
+    function setBar(node, start, end) {
+      node.style.left = 100 * start / axisEnd + "%";
+      node.style.width = 100 * Math.max(0, end - start) / axisEnd + "%";
+      node.hidden = end <= start;
+    }
+
+    function renderTime() {
+      const counts = { future: 0, waiting: 0, running: 0, done: 0 };
+      for (const job of schedule) {
+        const row = jobRows.get(job.id);
+        const [label, phase] = getPhase(job);
+        counts[phase] += 1;
+        row.dataset.phase = phase;
+        row.setAttribute("aria-pressed", String(job.id === selectedId));
+        row.querySelector(".job-state").textContent = label;
+        setBar(row.querySelector(".planned"), Math.max(phaseTime, job.arrival), job.end);
+        setBar(row.querySelector(".waiting"), job.arrival, Math.min(phaseTime, job.start));
+        setBar(row.querySelector(".running"), job.start, Math.min(phaseTime, job.end));
+        row.querySelector(".cursor").style.left = 100 * phaseTime / axisEnd + "%";
+      }
+      elements.clock.textContent = phaseTime + " с";
+      elements.time.value = String(phaseTime);
+      elements.time.setAttribute("aria-valuetext", phaseTime + " с");
+      elements.counts.textContent = "В ожидании: " + counts.waiting + " · В работе: " + counts.running + " · Готово: " + counts.done;
+      elements.step.disabled = phaseTime >= finishTime;
+      updateRequest();
+    }
+
+    function pause() {
+      clearInterval(timer);
+      timer = null;
+      elements.play.textContent = "Запустить";
+    }
+
+    function setTime(nextTime) {
+      phaseTime = Math.max(0, Math.min(nextTime, axisEnd));
+      renderTime();
+      if (phaseTime >= finishTime) pause();
+    }
+
+    function reconfigure() {
+      pause();
+      const capacity = Math.min(Number(elements.slots.value), modelLimit);
+      schedule = buildSchedule(capacity);
+      finishTime = Math.max(...schedule.map((job) => job.end));
+      elements.time.max = String(axisEnd);
+      elements["axis-mid"].textContent = (axisEnd / 2).toLocaleString("ru-RU") + " с";
+      elements["axis-end"].textContent = axisEnd + " с";
+      elements.capacity.textContent = "Лимит модели: 3 параллельных разбора. Активных слотов: " + capacity + ".";
+      updateTotals();
+      setTime(0);
+    }
+
+    function nextEvent() {
+      const timeout = Number(elements.timeout.value);
+      const events = schedule.flatMap((job) => {
+        const points = [job.arrival, job.start, job.end];
+        if (job.end > job.arrival + timeout) points.push(job.arrival + timeout);
+        return points;
+      });
+      const upcoming = events.filter((value) => value > phaseTime);
+      if (upcoming.length === 0) return;
+
+      pause();
+      setTime(Math.min(...upcoming));
+      elements.announcement.textContent = elements.clock.textContent + ". " + elements.counts.textContent;
+    }
+
+    for (const job of workload) {
+      const row = elements["job-template"].content.firstElementChild.cloneNode(true);
+      row.querySelector(".job-id").textContent = "#" + job.id;
+      row.addEventListener("click", () => {
+        selectedId = job.id;
+        renderTime();
+        elements.announcement.textContent = elements["request-title"].textContent + ". "
+          + elements["sync-status"].textContent + " " + elements["queue-status"].textContent;
+      });
+      jobRows.set(job.id, row);
+      elements.jobs.append(row);
+    }
+
+    elements.slots.addEventListener("change", reconfigure);
+    elements.timeout.addEventListener("change", () => { updateTotals(); updateRequest(); });
+    elements.time.addEventListener("input", () => { pause(); setTime(Number(elements.time.value)); });
+    elements.step.addEventListener("click", nextEvent);
+    elements.reset.addEventListener("click", () => { pause(); setTime(0); });
+    elements.play.addEventListener("click", () => {
+      if (timer !== null) { pause(); return; }
+      if (phaseTime >= finishTime) setTime(0);
+      elements.play.textContent = "Пауза";
+      timer = setInterval(() => setTime(phaseTime + 1), 390);
+    });
+    reconfigure();
+  </script>
+</body>
+</html>
