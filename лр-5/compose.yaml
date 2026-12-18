@@ -23,12 +23,21 @@ services:
 
   api:
     <<: *app
+    environment:
+      <<: *redis-env
+      CI_AGENT_MODE: ${CI_AGENT_MODE:-demo}
+      SLOTS: ${SLOTS:-2}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/config', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
     ports:
       - "127.0.0.1:8081:8081"
 
   worker:
     <<: *app
-    command: ["celery", "-A", "agent_job:app", "worker", "--loglevel=INFO", "--concurrency=2"]
+    command: ["celery", "-A", "agent_job:app", "worker", "--loglevel=INFO", "--concurrency=${SLOTS:-2}"]
     environment:
       <<: *redis-env
       CI_AGENT_MODE: ${CI_AGENT_MODE:-demo}

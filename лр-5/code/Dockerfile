@@ -9,7 +9,7 @@ RUN uv sync --locked --no-dev
 
 ENV PATH="/app/.venv/bin:$PATH"
 WORKDIR /app/code
-COPY code/agent_job.py code/api.py ./
+COPY code/*.py ./
 COPY stand/celery-stand.html /app/stand/
 
 RUN useradd --system --create-home appuser

@@ -1,6 +1,8 @@
 """Expose the CI queue and its results over HTTP."""
 
+import os
 from pathlib import Path
+from time import time
 from typing import Annotated
 from uuid import UUID
 
@@ -21,6 +23,7 @@ STAND = Path(__file__).resolve().parents[1] / "stand" / "celery-stand.html"
 class DiagnosisRequest(BaseModel):
     """Validate a question before publishing it."""
 
+    fail_once: bool = False
     question: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)
     ]
@@ -38,6 +41,8 @@ class TaskStatus(BaseModel):
 
     task_id: UUID
     state: str
+    wait_s: float | None = None
+    attempt: int | None = None
     diagnosis: str | None = None
 
 
@@ -51,7 +56,7 @@ def stand() -> FileResponse:
 def submit_task(payload: DiagnosisRequest, response: Response) -> AcceptedTask:
     """Enqueue a diagnosis and return the task identifier immediately."""
     try:
-        task = diagnose_ci.delay(payload.question)
+        task = diagnose_ci.delay(payload.question, time(), payload.fail_once)
     except (OperationalError, RedisError) as error:
         raise HTTPException(503, "Очередь временно недоступна.") from error
 
@@ -68,11 +73,22 @@ def read_task(task_id: UUID, response: Response) -> TaskStatus:
     try:
         result = celery_app.AsyncResult(str(task_id))
         state = result.state
-        diagnosis = result.result if state == states.SUCCESS else None
+        info = result.info if state in (states.STARTED, states.SUCCESS) else None
     except RedisError as error:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "Хранилище результатов временно недоступно.",
         ) from error
 
-    return TaskStatus(task_id=task_id, state=state, diagnosis=diagnosis)
+    return TaskStatus(
+        task_id=task_id, state=state, **(info if isinstance(info, dict) else {})
+    )
+
+
+@app.get("/config")
+def config() -> dict:
+    """Expose the configured concurrency and agent mode without secrets."""
+    return {
+        "slots": int(os.getenv("SLOTS", "2")),
+        "mode": os.getenv("CI_AGENT_MODE", "demo"),
+    }

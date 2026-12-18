@@ -4,3 +4,4 @@
 !code/pyproject.toml
 !code/uv.lock
 !stand/celery-stand.html
+!code/test_api.py

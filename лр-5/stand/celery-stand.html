@@ -112,6 +112,18 @@
     .counts { margin-top: 12px; color: var(--muted); font-size: .875rem; }
 
     .live { margin-top: 28px; padding: 24px; background: var(--panel); }
+    .live .scroll { overflow-x: auto; }
+    .live th { width: auto; white-space: nowrap; }
+    .live table { table-layout: fixed; min-width: 820px; }
+    .live th:first-child { width: 166px; }
+    .live th:nth-child(2) { width: 128px; }
+    .live th:nth-child(3), .live th:nth-child(4) { width: 112px; }
+    .live form[hidden] { display: none; }
+    .live input[type="text"] { min-width: 0; width: 100%; }
+    #fault { min-height: 44px; padding-block: 10px; }
+    .live td:last-child { white-space: normal; min-width: 190px; font-family: inherit; }
+    .live [data-state="STARTED"], #load { color: var(--accent); }
+    .live [data-state="RETRY"], .live [data-state="FAILURE"] { color: var(--warn); }
     .live p { margin-top: 8px; }
     .live form { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-top: 16px; }
     .live .field { flex: 1 1 300px; min-width: 0; }
@@ -140,7 +152,7 @@
   <main>
     <header>
       <h1>Агент CI под нагрузкой</h1>
-      <p class="lede">Шесть запросов приходят за две секунды. Сравните, сколько клиентов дождутся синхронного HTTP-ответа и что изменится, если выдавать <code>task_id</code> сразу.</p>
+      <p class="lede">Симуляция. Шесть запросов приходят за две секунды. Сравните, сколько клиентов дождутся синхронного HTTP-ответа и что изменится, если выдавать <code>task_id</code> сразу.</p>
     </header>
 
     <div class="controls">
@@ -216,16 +228,28 @@
 
     <section class="live" id="live" aria-labelledby="live-title" hidden>
       <h2 id="live-title">Запуск через Celery и Redis</h2>
-      <p class="muted">Отправьте вопрос в локальный API, затем проверьте состояние задачи по ID.</p>
+      <p id="mode" class="muted">Загрузка конфигурации…</p>
       <form id="live-form" action="/tasks" method="post">
         <div class="field">
           <label for="live-question">Вопрос о CI-запуске</label>
           <input id="live-question" name="question" type="text" value="Почему упала сборка #1842?" required maxlength="500">
         </div>
         <button id="live-submit" class="primary" type="submit">Поставить задачу</button>
-        <button id="live-check" type="button" disabled>Проверить состояние</button>
+        <button id="batch" type="button">Запустить 6 задач</button>
+        <label id="fault"><input type="checkbox" id="fail"> Сбой первой попытки</label>
       </form>
       <p id="live-status" role="status"></p>
+      <p id="load"></p>
+      <div class="scroll">
+        <table hidden id="results">
+          <caption class="sr-only">Задачи этой вкладки, ожидание до первого старта и результаты</caption>
+          <thead><tr>
+            <th scope="col">Запрос</th><th scope="col">Состояние</th>
+            <th scope="col">Ожидание</th><th scope="col">Попытка</th><th scope="col">Диагноз</th>
+          </tr></thead>
+          <tbody id="tasks"></tbody>
+        </table>
+      </div>
     </section>
 
     <details>
@@ -424,60 +448,107 @@
   </script>
   <script type="module">
     if (location.pathname === "/" && /^https?:$/.test(location.protocol)) {
-      const panel = document.getElementById("live");
-      const form = document.getElementById("live-form");
-      const submit = document.getElementById("live-submit");
-      const check = document.getElementById("live-check");
-      const message = document.getElementById("live-status");
-      let taskUrl = "";
+      const byId = id => document.getElementById(id);
+      const tasks = [];
+      const message = byId("live-status");
+      const form = byId("live-form");
+      let config;
 
-      async function requestTask(path, options) {
-        submit.disabled = true;
-        check.disabled = true;
+      async function request(url, options = {}) {
+        const response = await fetch(url, { ...options, signal: AbortSignal.timeout(8000) });
+        if (!response.ok) throw new Error("Ошибка API · HTTP " + response.status);
+        return response.json();
+      }
+
+      function totals() {
+        const count = state => tasks.filter(job => job.state === state).length;
+        byId("load").textContent = "В этой вкладке   ·   выполняется " + count("STARTED")
+          + " из " + config.slots + " слотов   ·   ждут " + count("PENDING")
+          + "   ·   повтор " + count("RETRY") + "   ·   готово " + count("SUCCESS")
+          + "   ·   ошибок " + count("FAILURE");
+      }
+
+      async function watch(job) {
+        const cells = job.row.cells;
         try {
-          const response = await fetch(path, {
-            ...options,
-            signal: AbortSignal.timeout(8000)
-          });
-          const data = await response.json();
-          if (!response.ok) {
-            message.textContent = typeof data.detail === "string"
-              ? data.detail
-              : "Проверьте текст вопроса.";
-            return null;
+          const result = await request(job.status_url);
+          job.state = result.state;
+          cells[1].textContent = result.state;
+          cells[1].dataset.state = result.state;
+          if (result.wait_s != null) cells[2].textContent = result.wait_s.toFixed(2) + " с";
+          if (result.attempt) cells[3].textContent = result.attempt;
+          cells[4].textContent = result.diagnosis || ({
+            RETRY: "Временный сбой. Celery повторит задачу.",
+            FAILURE: "Ошибка. Проверьте журнал воркера.",
+            STARTED: "Разбор лога…"
+          }[result.state] || "—");
+          totals();
+          if (["SUCCESS", "FAILURE", "REVOKED"].includes(job.state)) {
+            if (tasks.every(t => ["SUCCESS", "FAILURE", "REVOKED"].includes(t.state))) {
+              message.textContent = "Обработка завершена. Нажмите на номер запроса, чтобы открыть результат по ID.";
+            }
+            return;
           }
-          return data;
         } catch {
-          message.textContent = "Не удалось получить ответ от локального API.";
-          return null;
+          cells[4].textContent = "Связь прервана. Проверяем снова…";
+        }
+        if (Date.now() - job.start < 300000) setTimeout(() => watch(job), 500);
+        else cells[4].textContent = "Опрос остановлен. Откройте ссылку по ID.";
+      }
+
+      async function submit(questions) {
+        const controls = [...form.elements];
+        controls.forEach(control => control.disabled = true);
+        message.textContent = "Отправляем в Redis через API…";
+        try {
+          for (const question of questions) {
+            const task = await request("/tasks", {
+              method: "POST", headers: {"Content-Type": "application/json"},
+              body: JSON.stringify({question, fail_once: byId("fail").checked})
+            });
+            const row = byId("tasks").insertRow();
+            const link = document.createElement("a");
+            link.href = task.status_url;
+            link.target = "_blank";
+            link.rel = "noopener";
+            link.style.color = "inherit";
+            link.title = task.task_id;
+            link.textContent = (question.match(/#[0-9]+/)?.[0] || "CI") + " · " + task.task_id.slice(0, 6);
+            row.insertCell().append(link);
+            for (const value of ["PENDING", "—", "—", "—"]) row.insertCell().textContent = value;
+            byId("results").hidden = false;
+            const job = {...task, row, state: "PENDING", start: Date.now()};
+            tasks.push(job);
+            watch(job);
+          }
+          message.textContent = questions.length === 1 ? "Принято · " + tasks.at(-1).task_id
+            : "Принято 6 задач. Состояния обновляются автоматически.";
+        } catch (error) {
+          message.textContent = "Отправка остановлена. " + error.message;
         } finally {
-          submit.disabled = false;
-          check.disabled = !taskUrl;
+          controls.forEach(control => control.disabled = false);
         }
       }
 
-      form.addEventListener("submit", async (event) => {
+      form.addEventListener("submit", event => {
         event.preventDefault();
-        const question = new FormData(form).get("question").trim();
-        const task = await requestTask("/tasks", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ question })
-        });
-        if (!task) return;
-
-        taskUrl = task.status_url;
-        check.disabled = false;
-        message.textContent = "Задача принята. task_id = " + task.task_id;
+        submit([byId("live-question").value.trim()]);
       });
-
-      check.addEventListener("click", async () => {
-        const task = await requestTask(taskUrl);
-        if (!task) return;
-
-        message.textContent = task.state + (task.diagnosis ? " · " + task.diagnosis : "");
-      });
-      panel.hidden = false;
+      byId("batch").onclick = () => submit(workload.map(run => "Почему упал запуск #" + run.id + "?"));
+      try {
+        config = await request("/config");
+        const demo = config.mode === "demo";
+        byId("mode").textContent = demo
+          ? "Демо · настоящая очередь, учебные логи #1842–1847, 2 секунды на попытку."
+          : "OpenAI · запросы к модели оплачиваются по тарифу API.";
+        byId("fault").hidden = byId("batch").hidden = !demo;
+        totals();
+        byId("live").hidden = false;
+      } catch {
+        byId("mode").textContent = "Локальный API недоступен.";
+        form.hidden = true;
+        byId("live").hidden = false;
+      }
     }
   </script>
 </body>
