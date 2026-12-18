@@ -30,7 +30,7 @@
     .lede { max-width: 720px; margin-top: 16px; color: var(--muted); font-size: 1.125rem; }
     .muted, .legend, summary { color: var(--muted); }
 
-    button, select {
+    button, select, input[type="text"] {
       min-height: 44px;
       border: 1px solid var(--line);
       border-radius: 6px;
@@ -111,6 +111,12 @@
     .diagnosis { color: var(--muted); }
     .counts { margin-top: 12px; color: var(--muted); font-size: .875rem; }
 
+    .live { margin-top: 28px; padding: 24px; background: var(--panel); }
+    .live p { margin-top: 8px; }
+    .live form { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-top: 16px; }
+    .live .field { flex: 1 1 300px; min-width: 0; }
+    #live-status { min-height: 1.5em; overflow-wrap: anywhere; }
+
     details { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 14px; }
     summary { cursor: pointer; width: fit-content; }
     details ul { max-width: 840px; padding-left: 1.25rem; }
@@ -124,7 +130,7 @@
 
     @media (max-width: 480px) {
       main { width: calc(100% - 24px); padding: 28px 0; }
-      .timeline, .comparison { padding: 14px; }
+      .timeline, .comparison, .live { padding: 14px; }
       .job-row { grid-template-columns: 54px minmax(35px, 1fr) 77px; gap: 6px; padding-inline: 4px; }
       .axis { padding-inline: 64px 87px; }
     }
@@ -207,6 +213,20 @@
         <div class="sr-only" id="announcement" role="status"></div>
       </section>
     </div>
+
+    <section class="live" id="live" aria-labelledby="live-title" hidden>
+      <h2 id="live-title">Запуск через Celery и Redis</h2>
+      <p class="muted">Отправьте вопрос в локальный API, затем проверьте состояние задачи по ID.</p>
+      <form id="live-form" action="/tasks" method="post">
+        <div class="field">
+          <label for="live-question">Вопрос о CI-запуске</label>
+          <input id="live-question" name="question" type="text" value="Почему упала сборка #1842?" required maxlength="500">
+        </div>
+        <button id="live-submit" class="primary" type="submit">Поставить задачу</button>
+        <button id="live-check" type="button" disabled>Проверить состояние</button>
+      </form>
+      <p id="live-status" role="status"></p>
+    </section>
 
     <details>
       <summary>Допущения симуляции</summary>
@@ -401,6 +421,64 @@
       timer = setInterval(() => setTime(phaseTime + 1), 390);
     });
     reconfigure();
+  </script>
+  <script type="module">
+    if (location.pathname === "/" && /^https?:$/.test(location.protocol)) {
+      const panel = document.getElementById("live");
+      const form = document.getElementById("live-form");
+      const submit = document.getElementById("live-submit");
+      const check = document.getElementById("live-check");
+      const message = document.getElementById("live-status");
+      let taskUrl = "";
+
+      async function requestTask(path, options) {
+        submit.disabled = true;
+        check.disabled = true;
+        try {
+          const response = await fetch(path, {
+            ...options,
+            signal: AbortSignal.timeout(8000)
+          });
+          const data = await response.json();
+          if (!response.ok) {
+            message.textContent = typeof data.detail === "string"
+              ? data.detail
+              : "Проверьте текст вопроса.";
+            return null;
+          }
+          return data;
+        } catch {
+          message.textContent = "Не удалось получить ответ от локального API.";
+          return null;
+        } finally {
+          submit.disabled = false;
+          check.disabled = !taskUrl;
+        }
+      }
+
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const question = new FormData(form).get("question").trim();
+        const task = await requestTask("/tasks", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question })
+        });
+        if (!task) return;
+
+        taskUrl = task.status_url;
+        check.disabled = false;
+        message.textContent = "Задача принята. task_id = " + task.task_id;
+      });
+
+      check.addEventListener("click", async () => {
+        const task = await requestTask(taskUrl);
+        if (!task) return;
+
+        message.textContent = task.state + (task.diagnosis ? " · " + task.diagnosis : "");
+      });
+      panel.hidden = false;
+    }
   </script>
 </body>
 </html>
