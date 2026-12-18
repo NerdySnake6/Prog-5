@@ -15,7 +15,7 @@ from agent_job import app as celery_app
 from agent_job import diagnose_ci
 
 app = FastAPI(title="Агент разбора CI")
-STAND = Path(__file__).with_name("celery-stand.html")
+STAND = Path(__file__).resolve().parents[1] / "stand" / "celery-stand.html"
 
 
 class DiagnosisRequest(BaseModel):

@@ -2,7 +2,9 @@ name: prog5-lab5
 
 x-app: &app
   image: prog5-lab5
-  build: .
+  build:
+    context: .
+    dockerfile: code/Dockerfile
   environment: &redis-env
     CELERY_BROKER_URL: redis://redis:6379/0
     CELERY_RESULT_BACKEND: redis://redis:6379/1
@@ -26,7 +28,7 @@ services:
 
   worker:
     <<: *app
-    command: [".venv/bin/celery", "-A", "agent_job:app", "worker", "--loglevel=INFO", "--concurrency=2"]
+    command: ["celery", "-A", "agent_job:app", "worker", "--loglevel=INFO", "--concurrency=2"]
     environment:
       <<: *redis-env
       CI_AGENT_MODE: ${CI_AGENT_MODE:-demo}
